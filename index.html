@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lanka Premier League Live</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <div class="player">
+      <video id="video" controls playsinline autoplay muted></video>
+      <div class="player-tools">
+        <label class="data-saver"><input id="data-saver" type="checkbox" checked> Data Saver</label>
+        <label for="quality">Quality</label>
+        <select id="quality" aria-label="Stream quality">
+          <option value="-1">Auto</option>
+        </select>
+      </div>
+    </div>
+    <p id="status">Loading stream…</p>
+    <section class="chat">
+      <div class="chat-header">
+        <h2>Live chat</h2>
+        <span class="viewer-count"><span class="live-dot"></span><span id="viewer-count">1 viewer</span></span>
+      </div>
+      <div id="messages" aria-live="polite"><p class="message">No messages yet. Start the conversation!</p></div>
+      <div class="auth-box" id="auth-box">
+        <form id="auth-form">
+          <h3>Create an account to chat</h3>
+          <input id="auth-name" maxlength="24" placeholder="Account name" autocomplete="username" required>
+          <input id="auth-password" type="password" minlength="6" maxlength="72" placeholder="Password" autocomplete="current-password" required>
+          <button type="submit" data-action="login">Log in</button>
+          <button type="button" class="secondary" id="register">Create account</button>
+          <p id="auth-status">New viewer? Choose a name and password, then select “Create account.”</p>
+        </form>
+      </div>
+      <div class="chat-compose">
+        <div class="account-bar" id="account-bar" hidden><span>Chatting as <strong id="account-name"></strong></span><button type="button" id="logout">Log out</button></div>
+        <form id="chat-form">
+          <input id="chat-text" maxlength="300" placeholder="Write a comment…" aria-label="Message" autocomplete="off" required>
+          <button type="submit">Send</button>
+        </form>
+      </div>
+    </section>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+  <script>
+    const streamUrl = 'http://tvsen5.aynascope.net/willowhd/index.m3u8';
+    const video = document.querySelector('#video');
+    const status = document.querySelector('#status');
+    const qualitySelect = document.querySelector('#quality');
+    const dataSaver = document.querySelector('#data-saver');
+    let hls;
+    dataSaver.checked = localStorage.getItem('dataSaver') !== 'off';
+
+    function applyDataSaver() {
+      if (!hls || !hls.levels.length) return;
+      if (!dataSaver.checked) {
+        hls.autoLevelCapping = -1;
+        return;
+      }
+      let cap = 0;
+      hls.levels.forEach((level, index) => {
+        if (!level.height || level.height <= 480) cap = index;
+      });
+      hls.autoLevelCapping = cap;
+      if (qualitySelect.value === '-1') hls.nextLevel = -1;
+    }
+
+    function setStatus(text, error = false) {
+      status.textContent = text;
+      status.classList.toggle('error', error);
+    }
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = streamUrl;
+      qualitySelect.disabled = true;
+      qualitySelect.title = 'This browser manages HLS quality automatically.';
+      dataSaver.disabled = true;
+      dataSaver.title = 'This browser controls HLS quality directly.';
+      video.addEventListener('loadedmetadata', () => {
+        setStatus('Playing muted. Use the speaker button to enable sound.');
+        video.play().catch(() => setStatus('Press play to start the stream.'));
+      });
+      video.addEventListener('error', () => setStatus('The stream could not be loaded.', true));
+    } else if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({
+        capLevelToPlayerSize: true,
+        maxBufferLength: 15,
+        maxMaxBufferLength: 30,
+        backBufferLength: 10
+      });
+      hls.loadSource(streamUrl);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        setStatus('Playing muted. Use the speaker button to enable sound.');
+        const seen = new Set();
+        hls.levels.forEach((level, index) => {
+          const label = level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps`;
+          if (seen.has(label)) return;
+          seen.add(label);
+          const option = document.createElement('option');
+          option.value = index;
+          option.textContent = label;
+          qualitySelect.append(option);
+        });
+        applyDataSaver();
+        video.play().catch(() => setStatus('Press play to start the stream.'));
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (!data.fatal) return;
+        setStatus('The stream server blocked the request or the stream is offline.', true);
+      });
+    } else {
+      setStatus('This browser does not support HLS playback.', true);
+      qualitySelect.disabled = true;
+    }
+
+    qualitySelect.addEventListener('change', () => {
+      if (!hls) return;
+      hls.currentLevel = Number(qualitySelect.value);
+      if (qualitySelect.value === '-1') {
+        applyDataSaver();
+      } else {
+        dataSaver.checked = false;
+        localStorage.setItem('dataSaver', 'off');
+        hls.autoLevelCapping = -1;
+      }
+    });
+
+    dataSaver.addEventListener('change', () => {
+      localStorage.setItem('dataSaver', dataSaver.checked ? 'on' : 'off');
+      applyDataSaver();
+      setStatus(dataSaver.checked ? 'Data Saver is on (adaptive quality up to 480p).' : 'Data Saver is off.');
+    });
+
+    const chatForm = document.querySelector('#chat-form');
+    const chatText = document.querySelector('#chat-text');
+    const messagesBox = document.querySelector('#messages');
+    const authBox = document.querySelector('#auth-box');
+    const accountBar = document.querySelector('#account-bar');
+    const authStatus = document.querySelector('#auth-status');
+    let authToken = sessionStorage.getItem('chatToken') || '';
+    let accountName = sessionStorage.getItem('accountName') || '';
+
+    function updateAuthUi() {
+      authBox.hidden = Boolean(authToken);
+      accountBar.hidden = !authToken;
+      chatForm.hidden = !authToken;
+      document.querySelector('#account-name').textContent = accountName;
+    }
+
+    async function authenticate(endpoint) {
+      const name = document.querySelector('#auth-name').value.trim();
+      const password = document.querySelector('#auth-password').value;
+      const response = await fetch(`/api/${endpoint}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password })
+      });
+      const data = await response.json();
+      if (!response.ok) { authStatus.textContent = data.error; return; }
+      authToken = data.token;
+      accountName = data.name;
+      sessionStorage.setItem('chatToken', authToken);
+      sessionStorage.setItem('accountName', accountName);
+      updateAuthUi();
+    }
+
+    document.querySelector('#auth-form').addEventListener('submit', event => { event.preventDefault(); authenticate('login'); });
+    document.querySelector('#register').addEventListener('click', () => authenticate('register'));
+    document.querySelector('#logout').addEventListener('click', async () => {
+      await fetch('/api/logout', { method: 'POST', headers: { Authorization: `Bearer ${authToken}` } });
+      authToken = ''; accountName = '';
+      sessionStorage.removeItem('chatToken'); sessionStorage.removeItem('accountName');
+      updateAuthUi();
+    });
+    updateAuthUi();
+
+    async function loadMessages() {
+      try {
+        const response = await fetch('/api/messages', { cache: 'no-store' });
+        const messages = await response.json();
+        messagesBox.replaceChildren();
+        if (!messages.length) {
+          const empty = document.createElement('p');
+          empty.className = 'message';
+          empty.textContent = 'No messages yet. Start the conversation!';
+          messagesBox.append(empty);
+          return;
+        }
+        for (const message of messages) {
+          const row = document.createElement('p');
+          row.className = 'message';
+          row.dataset.initial = (message.name.trim()[0] || '?').toUpperCase();
+          const name = document.createElement('strong');
+          name.textContent = message.name + ': ';
+          const text = document.createTextNode(message.text);
+          const time = document.createElement('time');
+          time.textContent = new Date(message.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          row.append(name, text, time);
+          messagesBox.append(row);
+        }
+        messagesBox.scrollTop = messagesBox.scrollHeight;
+      } catch { /* Retry on the next poll. */ }
+    }
+
+    chatForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const text = chatText.value.trim();
+      if (!authToken || !text) return;
+      const response = await fetch('/api/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ text })
+      });
+      if (response.ok) {
+        chatText.value = '';
+        await loadMessages();
+      } else if (response.status === 401) {
+        authToken = ''; accountName = '';
+        sessionStorage.removeItem('chatToken'); sessionStorage.removeItem('accountName');
+        updateAuthUi();
+      }
+    });
+
+    loadMessages();
+    setInterval(loadMessages, 2000);
+
+    const viewerId = sessionStorage.getItem('viewerId') || crypto.randomUUID();
+    sessionStorage.setItem('viewerId', viewerId);
+    async function updatePresence() {
+      try {
+        const response = await fetch('/api/presence', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: viewerId })
+        });
+        const data = await response.json();
+        document.querySelector('#viewer-count').textContent = `${data.viewers} ${data.viewers === 1 ? 'viewer' : 'viewers'}`;
+      } catch { /* Retry on the next heartbeat. */ }
+    }
+    updatePresence();
+    setInterval(updatePresence, 5000);
+  </script>
+</body>
+</html>

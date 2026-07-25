@@ -1,0 +1,15 @@
+{
+  "name": "lanka-premier-league-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HLS live stream player with authenticated live chat",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
